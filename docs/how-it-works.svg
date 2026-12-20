@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="t d">
+  <title id="t">How Sonos PC Sync works</title>
+  <desc id="d">Sound goes from Chrome to a Windows device named Sonos Desk, then through the bridge to the Sonos speakers, which buffer it for about two seconds. The extension copies each video frame, holds it for the same delay, and draws it over the video, so picture and sound arrive together. A status check tells the extension when sound is on the Sonos, and a watchdog task keeps the bridge running.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1418"/>
+      <stop offset="1" stop-color="#0f2026"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#162d35"/>
+      <stop offset="1" stop-color="#11232a"/>
+    </linearGradient>
+    <radialGradient id="glowSound" cx="0.75" cy="0.25" r="0.6">
+      <stop offset="0" stop-color="#ffb86b" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#ffb86b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPic" cx="0.4" cy="0.8" r="0.6">
+      <stop offset="0" stop-color="#5eead4" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#5eead4" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="aSound" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#ffb86b"/>
+    </marker>
+    <marker id="aPic" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5eead4"/>
+    </marker>
+    <marker id="aGrey" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#7d989f"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif; }
+    .h1 { font-size: 30px; font-weight: 700; fill: #f1f8f9; letter-spacing: -0.5px; }
+    .sub { font-size: 16px; fill: #9db5bc; }
+    .lane { font-size: 12px; font-weight: 700; letter-spacing: 2.4px; }
+    .ct { font-size: 17px; font-weight: 650; fill: #eef6f7; }
+    .cd { font-size: 13.5px; fill: #98b0b7; }
+    .pill { font-size: 12.5px; fill: #cfe0e4; }
+    .mono { font-family: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace; font-size: 12px; fill: #8fd8ff; }
+    .badge { font-size: 12px; font-weight: 700; }
+    .flow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 7 7; animation: dash 1.1s linear infinite; }
+    .status { fill: none; stroke: #7d989f; stroke-width: 1.6; stroke-dasharray: 3 5; animation: dash 1.6s linear infinite; }
+    @keyframes dash { to { stroke-dashoffset: -14; } }
+    @media (prefers-reduced-motion: reduce) { .flow, .status { animation: none; } }
+  </style>
+
+  <!-- background -->
+  <rect width="1200" height="660" rx="26" fill="url(#bg)"/>
+  <rect width="1200" height="660" rx="26" fill="url(#glowSound)"/>
+  <rect width="1200" height="660" rx="26" fill="url(#glowPic)"/>
+  <rect x="0.5" y="0.5" width="1199" height="659" rx="25.5" fill="none" stroke="#21363d"/>
+
+  <!-- title -->
+  <text x="48" y="66" class="h1">How Sonos PC Sync works</text>
+  <text x="48" y="97" class="sub">The Sonos holds your sound back about 2 seconds. The extension holds the picture back by exactly the same amount.</text>
+
+  <!-- lane labels -->
+  <text x="270" y="156" class="lane" fill="#ffb86b">SOUND PATH</text>
+  <text x="270" y="416" class="lane" fill="#5eead4">PICTURE PATH</text>
+
+  <!-- source: web video -->
+  <g>
+    <rect x="48" y="252" width="170" height="188" rx="18" fill="url(#card)" stroke="#2c444c"/>
+    <rect x="76" y="276" width="114" height="72" rx="12" fill="#0b191e" stroke="#2c444c"/>
+    <circle cx="133" cy="312" r="20" fill="#ff5f57" opacity=".92"/>
+    <path d="M127 301 L127 323 L145 312 z" fill="#fff"/>
+    <text x="133" y="380" class="ct" text-anchor="middle">Web video</text>
+    <text x="133" y="402" class="cd" text-anchor="middle">YouTube or any</text>
+    <text x="133" y="420" class="cd" text-anchor="middle">site in Chrome</text>
+  </g>
+
+  <!-- watchdog pill -->
+  <g>
+    <rect x="480" y="116" width="240" height="30" rx="15" fill="#0d1c21" stroke="#2c444c"/>
+    <circle cx="500" cy="131" r="5" fill="#4ade80"/>
+    <circle cx="500" cy="131" r="9" fill="none" stroke="#4ade80" stroke-opacity=".35"/>
+    <text x="514" y="135.5" class="pill">Watchdog restarts it within 1 min</text>
+    <path d="M600 146 L600 164" stroke="#7d989f" stroke-width="1.6" marker-end="url(#aGrey)"/>
+  </g>
+
+  <!-- SOUND lane cards -->
+  <g>
+    <rect x="270" y="168" width="180" height="96" rx="16" fill="url(#card)" stroke="#2c444c"/>
+    <rect x="270" y="190" width="4" height="52" rx="2" fill="#ffb86b"/>
+    <text x="290" y="202" class="ct">Sonos Desk</text>
+    <text x="290" y="225" class="cd">Windows playback</text>
+    <text x="290" y="244" class="cd">device</text>
+  </g>
+  <g>
+    <rect x="500" y="168" width="200" height="96" rx="16" fill="url(#card)" stroke="#2c444c"/>
+    <rect x="500" y="190" width="4" height="52" rx="2" fill="#ffb86b"/>
+    <text x="520" y="202" class="ct">Bridge</text>
+    <text x="520" y="225" class="cd">Captures that device</text>
+    <text x="520" y="244" class="cd">and streams it live</text>
+  </g>
+  <g>
+    <rect x="750" y="168" width="180" height="96" rx="16" fill="url(#card)" stroke="#4a3a28"/>
+    <rect x="750" y="190" width="4" height="52" rx="2" fill="#ffb86b"/>
+    <text x="770" y="202" class="ct">Sonos speakers</text>
+    <text x="770" y="225" class="cd">Buffer the stream,</text>
+    <text x="770" y="244" class="cd">then play it</text>
+    <rect x="876" y="154" width="64" height="24" rx="12" fill="#3a2a17" stroke="#ffb86b" stroke-opacity=".6"/>
+    <text x="908" y="170.5" class="badge" fill="#ffb86b" text-anchor="middle">+2.0 s</text>
+  </g>
+
+  <!-- PICTURE lane cards -->
+  <g>
+    <rect x="270" y="428" width="180" height="96" rx="16" fill="url(#card)" stroke="#2c444c"/>
+    <rect x="270" y="450" width="4" height="52" rx="2" fill="#5eead4"/>
+    <text x="290" y="462" class="ct">Frame copy</text>
+    <text x="290" y="485" class="cd">Each frame is copied</text>
+    <text x="290" y="504" class="cd">as it plays</text>
+  </g>
+  <g>
+    <rect x="500" y="428" width="200" height="96" rx="16" fill="url(#card)" stroke="#20484a"/>
+    <rect x="500" y="450" width="4" height="52" rx="2" fill="#5eead4"/>
+    <text x="520" y="462" class="ct">Delay buffer</text>
+    <text x="520" y="485" class="cd">Holds frames for the</text>
+    <text x="520" y="504" class="cd">measured delay</text>
+    <rect x="646" y="414" width="64" height="24" rx="12" fill="#123634" stroke="#5eead4" stroke-opacity=".6"/>
+    <text x="678" y="430.5" class="badge" fill="#5eead4" text-anchor="middle">+2.0 s</text>
+  </g>
+  <g>
+    <rect x="750" y="428" width="180" height="96" rx="16" fill="url(#card)" stroke="#2c444c"/>
+    <rect x="750" y="450" width="4" height="52" rx="2" fill="#5eead4"/>
+    <text x="770" y="462" class="ct">Canvas overlay</text>
+    <text x="770" y="485" class="cd">Drawn over the video,</text>
+    <text x="770" y="504" class="cd">controls still work</text>
+  </g>
+
+  <!-- status check between bridge and extension -->
+  <path d="M600 268 L600 424" class="status" marker-end="url(#aGrey)"/>
+  <g>
+    <rect x="614" y="318" width="190" height="56" rx="12" fill="#0d1c21" stroke="#2c444c"/>
+    <text x="628" y="341" class="pill">Is sound on the Sonos?</text>
+    <text x="628" y="362" class="mono">127.0.0.1:47123</text>
+  </g>
+
+  <!-- click test pill -->
+  <g>
+    <rect x="480" y="546" width="240" height="30" rx="15" fill="#0d1c21" stroke="#2c444c"/>
+    <circle cx="500" cy="561" r="5" fill="#5eead4"/>
+    <text x="514" y="565.5" class="pill">Click test sets it · 1 ms tuning</text>
+    <path d="M600 546 L600 528" stroke="#7d989f" stroke-width="1.6" marker-end="url(#aGrey)"/>
+  </g>
+
+  <!-- result: in sync -->
+  <g>
+    <rect x="980" y="252" width="172" height="188" rx="18" fill="url(#card)" stroke="#2f5b52"/>
+    <circle cx="1066" cy="306" r="28" fill="#123634" stroke="#5eead4" stroke-opacity=".7"/>
+    <path d="M1053 306 L1062 315 L1080 296" fill="none" stroke="#5eead4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1066" y="370" class="ct" text-anchor="middle">In sync</text>
+    <text x="1066" y="392" class="cd" text-anchor="middle">Lips match the</text>
+    <text x="1066" y="410" class="cd" text-anchor="middle">Sonos sound</text>
+  </g>
+
+  <!-- flows: sound -->
+  <path d="M218 312 C 246 312, 244 216, 266 216" class="flow" stroke="#ffb86b" marker-end="url(#aSound)"/>
+  <path d="M450 216 L496 216" class="flow" stroke="#ffb86b" marker-end="url(#aSound)"/>
+  <path d="M700 216 L746 216" class="flow" stroke="#ffb86b" marker-end="url(#aSound)"/>
+  <path d="M930 216 C 958 216, 956 312, 976 312" class="flow" stroke="#ffb86b" marker-end="url(#aSound)"/>
+  <text x="725" y="205" class="cd" text-anchor="middle" style="fill:#d9a46a;font-size:11.5px">Wi-Fi</text>
+
+  <!-- flows: picture -->
+  <path d="M218 380 C 246 380, 244 476, 266 476" class="flow" stroke="#5eead4" marker-end="url(#aPic)"/>
+  <path d="M450 476 L496 476" class="flow" stroke="#5eead4" marker-end="url(#aPic)"/>
+  <path d="M700 476 L746 476" class="flow" stroke="#5eead4" marker-end="url(#aPic)"/>
+  <path d="M930 476 C 958 476, 956 380, 976 380" class="flow" stroke="#5eead4" marker-end="url(#aPic)"/>
+
+  <!-- legend -->
+  <g transform="translate(48 618)">
+    <line x1="0" y1="0" x2="28" y2="0" stroke="#ffb86b" stroke-width="2.4" stroke-dasharray="7 7"/>
+    <text x="38" y="4.5" class="cd">Sound</text>
+    <line x1="110" y1="0" x2="138" y2="0" stroke="#5eead4" stroke-width="2.4" stroke-dasharray="7 7"/>
+    <text x="148" y="4.5" class="cd">Picture</text>
+    <line x1="228" y1="0" x2="256" y2="0" stroke="#7d989f" stroke-width="1.6" stroke-dasharray="3 5"/>
+    <text x="266" y="4.5" class="cd">Status check: delay turns on only while sound goes to the Sonos</text>
+  </g>
+  <text x="1152" y="622.5" class="cd" text-anchor="end" style="font-size:12px;fill:#6f8990">Delay shown is an example; yours is measured</text>
+</svg>

@@ -16,6 +16,8 @@ This project fixes it for web video without buying any extra hardware (no Sonos 
 - **A click test** in the extension measures your exact delay, and you can fine-tune it to the
   millisecond.
 
+![How Sonos PC Sync works: sound goes through the bridge to the Sonos, which adds about 2 seconds; the Chrome extension holds the video picture back by the same delay so both arrive together](docs/how-it-works.svg)
+
 ## Why Sonos lags behind your PC
 
 Sonos speakers buffer every network stream for a couple of seconds before playing it, so drop-outs on
