@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sonos Sync · Click test</title>
+<style>
+  *{box-sizing:border-box}
+  body{font:17px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#0c171b;color:#f3f8f9}
+  main{width:min(720px,92vw);padding:40px 0;text-align:center}
+  header{font-size:13px;letter-spacing:.14em;color:#93e9d1;font-weight:700}
+  h1{font-size:clamp(26px,4.4vw,38px);margin:14px 0 8px;letter-spacing:-.03em;line-height:1.15}
+  p{color:#bed0d5;margin:0 auto 18px;max-width:56ch}
+  .pad{margin:26px auto;width:220px;height:220px;border-radius:50%;background:#15262c;border:2px solid #304047;display:grid;place-items:center;
+       font-size:15px;color:#9eb5bd;user-select:none}
+  .pad.flash{background:#f3fffb;box-shadow:0 0 60px 14px #8aefd5;transform:scale(1.04);color:#0c171b}
+  .pad.tap{cursor:pointer}
+  output{display:block;font-size:44px;font-weight:600;color:#8aefd5;font-variant-numeric:tabular-nums;margin:6px 0}
+  .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px 0}
+  input[type=range]{width:100%;accent-color:#8aefd5}
+  button{font:inherit;cursor:pointer;border:1px solid #43575d;border-radius:10px;background:#1b3038;color:#f3f8f9;padding:9px 16px;font-weight:600}
+  button:hover{filter:brightness(1.2)}
+  .primary{background:#8aefd5;color:#08221f;border:none;padding:12px 26px}
+  .hide{display:none}
+  small{color:#9eb5bd;font-size:14px}
+  #dots{letter-spacing:.3em;color:#8aefd5;min-height:26px}
+</style>
+<main>
+  <header>SONOS SYNC · CLICK TEST</header>
+
+  <section id="s1">
+    <h1>Tap when you hear the click</h1>
+    <p>Make sure the sound is coming out of the Sonos. You'll hear 6 clicks a few seconds apart. Press <b>Space</b> (or click the circle) the moment you hear each one.</p>
+    <div id="pad1" class="pad tap">Tap</div>
+    <div id="dots"></div>
+    <div class="row"><button id="start" class="primary">Start</button><button id="skip">Skip to fine-tune</button></div>
+  </section>
+
+  <section id="s2" class="hide">
+    <h1>Does the flash match the click?</h1>
+    <p>The circle flashes when your video would show the moment. If the flash comes <b>before</b> the click, raise the delay. If it comes <b>after</b>, lower it.</p>
+    <div id="pad" class="pad">●</div>
+    <output id="value">0 ms</output>
+    <input type="range" id="delay" min="0" max="5000" step="1">
+    <div class="row">
+      <button data-n="-100">▼ 100</button><button data-n="-10">▼ 10</button><button data-n="-1">▼ 1</button>
+      <button data-n="1">▲ 1</button><button data-n="10">▲ 10</button><button data-n="100">▲ 100</button>
+    </div>
+    <div class="row"><button id="again">Redo the tap test</button><button id="done" class="primary">Done</button></div>
+    <small>Saved automatically. Every video tab picks up the new delay right away.</small>
+  </section>
+</main>
+<script src="calibrate.js"></script>
+</html>
