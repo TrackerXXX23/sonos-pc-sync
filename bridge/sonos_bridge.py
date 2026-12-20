@@ -11,6 +11,10 @@ chan=inst+"<Channel>Master</Channel>"
 import os, sys, subprocess, socket, http.server, threading, time, struct, secrets
 from pathlib import Path
 base=Path(__file__).resolve().parent
+# Already running? Exit at once, so the watchdog task can safely launch this every minute.
+if not {'--list','--select','-h','--help'} & set(sys.argv[1:]):
+    import ctypes as _c
+    if _c.WinDLL('kernel32').OpenEventW(0x00100000,False,r'Local\SonosBridgeSwitch'): sys.exit()
 if Path(sys.executable).name.lower()=='pythonw.exe':
     subprocess.Popen([str(Path(sys.executable).with_name('python.exe')),str(Path(__file__).resolve()),*sys.argv[1:]],
         cwd=base,creationflags=subprocess.CREATE_NO_WINDOW)

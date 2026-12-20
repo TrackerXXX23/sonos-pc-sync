@@ -43,29 +43,31 @@ You can't make the sound arrive sooner, so this project makes the picture arrive
 In **Settings → System → Sound**, open your spare playback device's properties and rename it to
 **Sonos Desk** (or any name; pass it with `--device`).
 
-### 2. Run the bridge
+### 2. Install the bridge
+
+First see your Sonos room names and Windows playback devices:
 
 ```powershell
-cd bridge
-python sonos_bridge.py --list
+python bridge\sonos_bridge.py --list
 ```
 
-This prints your Windows playback devices and your Sonos rooms. Then either pass your room each time:
+Then install it, using your room name:
 
 ```powershell
-python sonos_bridge.py --room "Living Room"
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Room "Living Room"
 ```
 
-or copy `config.example.json` to `bridge/config.json` and put your room there.
+The installer saves your settings to `bridge/config.json` and sets up a scheduled task called
+**Sonos PC Sync bridge**. That task starts the bridge when you sign in and checks it every minute.
+If the bridge has crashed or been closed, the task starts it again, so it's always there when you pick
+**Sonos Desk** as your output. If it's already running, the check exits instantly.
 
-To start it with Windows, press **Win+R**, type `shell:startup`, and create a shortcut there to:
-
-```
-pythonw.exe "C:\path\to\bridge\sonos_bridge.py"
-```
+To remove it: `.\install.ps1 -Uninstall`
 
 Now, whenever **Sonos Desk** is your Windows output and something plays, the bridge starts the Sonos
 room and streams to it. Switch output back to your headphones and it stops.
+
+You can also run it by hand without installing: `python bridge\sonos_bridge.py --room "Living Room"`.
 
 Options:
 
@@ -77,6 +79,7 @@ Options:
 | `--select` | Make the device the Windows default output too |
 | `--list` | List devices and rooms, then exit |
 
+Options go on the command line or in `bridge/config.json` (see `config.example.json`).
 The bridge logs to `%TEMP%\SonosBridge.log`.
 
 ### 3. Install the Chrome extension

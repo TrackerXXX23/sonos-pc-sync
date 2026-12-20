@@ -27,7 +27,7 @@ Promise.all([chrome.runtime.sendMessage('state'), chrome.storage.local.get(defau
     el.innerHTML = 'Always on: <b>videos delayed</b>';
   } else if (!s || !s.bridge) {
     el.className = 'warn';
-    el.innerHTML = '<b>Sonos bridge not found.</b> Auto mode stays off until the bridge is running.';
+    el.innerHTML = '<b>Sonos bridge not running.</b> The watchdog restarts it within a minute.';
   } else if (s.sonos) {
     el.innerHTML = 'Sound is going to the Sonos: <b>videos delayed</b>';
   } else {
