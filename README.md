@@ -2,6 +2,8 @@
 
 **Fix the audio delay / lip-sync lag when you use Sonos speakers as PC speakers on Windows.**
 
+![The problem: with Sonos as PC speakers the sound arrives about 2 seconds after the picture. The fix: a Chrome extension holds the picture back 2 seconds so both arrive together, with no Sonos Port or Amp needed](docs/at-a-glance.svg)
+
 If you stream your Windows PC's sound to Sonos (AirPlay apps, Sonos "line-in" tricks, network streams),
 you've probably noticed the sound arrives **1–3 seconds after the picture**. YouTube lips don't match,
 and there's no setting in Sonos or Windows that fixes it.
