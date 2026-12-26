@@ -1,4 +1,92 @@
-import urllib.request as web,xml.etree.ElementTree as tree
+import argparse
+import audioop
+import ctypes
+import http.server
+import json
+import logging
+import logging.handlers
+import os
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request as web
+import xml.etree.ElementTree as tree
+from collections import deque
+from pathlib import Path
+
+import recovery
+import win_audio as win
+
+base = Path(__file__).resolve().parent
+temp = Path(tempfile.gettempdir())
+kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+kernel.CreateEventW.restype = kernel.OpenMutexW.restype = ctypes.c_void_p
+kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+kernel.SetEvent.argtypes = [ctypes.c_void_p]
+TRIM_SECONDS = 0.16
+now_s = time.perf_counter
+STATE = {'selected': False, 'streaming': False}
+heartbeat = now_s()
+
+
+def ensure_tray():
+    handle = kernel.OpenMutexW(0x00100000, False, r'Local\SonosPCSyncTray')
+    if handle:
+        kernel.CloseHandle(handle)
+        return
+    exe = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    try:
+        subprocess.Popen([str(exe), '-NoProfile', '-STA', '-WindowStyle', 'Hidden',
+                          '-ExecutionPolicy', 'Bypass', '-File', str(base / 'tray.ps1')],
+                         cwd=base, creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError:
+        logging.exception('Could not start the tray')
+
+
+def check_heartbeat():
+    # The scheduled task can replace a crashed process, but not a hung audio driver.
+    while True:
+        time.sleep(5)
+        # Recheck before exiting so system sleep is not mistaken for a hang.
+        if now_s() - heartbeat > 45:
+            time.sleep(3)
+        if now_s() - heartbeat > 45:
+            logging.error('Bridge stopped responding. Exiting for scheduled recovery.')
+            os._exit(1)
+
+
+class Health:
+    def __init__(self, room, device):
+        self.path = temp / 'SonosBridge.status.json'
+        self.values = dict(room=room, device=device, pid=os.getpid(), host='',
+                           attempts=0, last_error='', last_success='', signal=False,
+                           selected=False, streaming=False, state='waiting', detail='')
+        self.next_write = 0
+
+    def update(self, state, detail, **values):
+        global heartbeat
+        heartbeat = now_s()
+        changed = state != self.values['state']
+        self.values.update(values, state=state, detail=detail, streaming=state == 'playing')
+        STATE.update(selected=self.values['selected'], streaming=self.values['streaming'])
+        if not changed and heartbeat < self.next_write:
+            return
+        self.next_write = heartbeat + 2
+        scratch = self.path.with_suffix('.tmp')
+        try:
+            scratch.write_text(json.dumps(self.values), encoding='utf-8')
+            scratch.replace(self.path)
+        except OSError:
+            # A reader can briefly hold the previous file open on Windows.
+            logging.debug('Tray status write failed', exc_info=True)
+
+
 def call(ip,service,action,data=""):
     s="urn:schemas-upnp-org:service:"+service+":1"
     path="ZoneGroupTopology" if service=="ZoneGroupTopology" else "MediaRenderer/"+service
@@ -8,51 +96,8 @@ def call(ip,service,action,data=""):
         return {v.tag:v.text for v in tree.fromstring(f.read())[0][0]}
 inst="<InstanceID>0</InstanceID>"
 chan=inst+"<Channel>Master</Channel>"
-import os, sys, subprocess, socket, http.server, threading, time, struct, secrets
-from pathlib import Path
-base=Path(__file__).resolve().parent
-# Already running? Exit at once, so the watchdog task can safely launch this every minute.
-if not {'--list','--select','-h','--help'} & set(sys.argv[1:]):
-    import ctypes as _c
-    if _c.WinDLL('kernel32').OpenEventW(0x00100000,False,r'Local\SonosBridgeSwitch'): sys.exit()
-if Path(sys.executable).name.lower()=='pythonw.exe':
-    subprocess.Popen([str(Path(sys.executable).with_name('python.exe')),str(Path(__file__).resolve()),*sys.argv[1:]],
-        cwd=base,creationflags=subprocess.CREATE_NO_WINDOW)
-    sys.exit()
 
-import win_audio as win
-import audioop, ctypes, tempfile, logging, logging.handlers
-from urllib.parse import urlparse
-from collections import deque
-import argparse, json
-ap=argparse.ArgumentParser(description='Stream a Windows playback device to a Sonos room.')
-ap.add_argument('--room',help='Sonos room name, as shown in the Sonos app')
-ap.add_argument('--device',help='Windows playback device to capture (default: "Sonos Desk")')
-ap.add_argument('--host',help='IP of any Sonos player, if discovery fails on your network')
-ap.add_argument('--select',action='store_true',help='also make the device the Windows default')
-ap.add_argument('--list',action='store_true',help='list playback devices and Sonos rooms, then exit')
-args=ap.parse_args()
-cfg=json.loads((base/'config.json').read_text(encoding='utf-8')) if (base/'config.json').exists() else {}
-ROOM=args.room or cfg.get('room')
-DEVICE_NAME=args.device or cfg.get('device') or 'Sonos Desk'
-HOST=args.host or cfg.get('host')
-kernel=ctypes.WinDLL('kernel32',use_last_error=True)
-kernel.CreateEventW.restype=ctypes.c_void_p
-activate=kernel.CreateEventW(None,False,False,r'Local\SonosBridgeSwitch')
-existing=ctypes.get_last_error()==183
-if args.select:
-    win.select(win.find(DEVICE_NAME))
-    kernel.SetEvent(ctypes.c_void_p(activate))
-if existing and not args.list:sys.exit()
-log=logging.handlers.RotatingFileHandler(Path(tempfile.gettempdir())/'SonosBridge.log',maxBytes=150000,backupCount=1)
-logging.basicConfig(handlers=[log],level=logging.INFO,format='%(asctime)s %(message)s')
-# Allow the player to start before using quiet intervals to reduce its lead.
-TRIM_SECONDS=0.16
-now_s=time.perf_counter
 
-# Local status for the Sonos Sync Chrome extension: is PC audio going to the Sonos right now?
-import json
-STATE={'selected':False,'streaming':False}
 class StateHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
     def do_GET(self):
@@ -66,49 +111,11 @@ class StateHandler(http.server.BaseHTTPRequestHandler):
 def serve_state():
     try:http.server.ThreadingHTTPServer(('127.0.0.1',47123),StateHandler).serve_forever()
     except Exception:logging.exception('Status endpoint failed')
-if not args.list: threading.Thread(target=serve_state,daemon=True).start()
-def discover():
-    if HOST: yield HOST
-    seen=set()
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
-        s.settimeout(2)
-        s.sendto(b'M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n',('239.255.255.250',1900))
-        try:
-            for _ in range(25):
-                packet,addr=s.recvfrom(4096)
-                if addr[0] not in seen:
-                    seen.add(addr[0])
-                    yield addr[0]
-        except socket.timeout: pass
+
+
 def topology(host):
     return tree.fromstring(call(host,"ZoneGroupTopology","GetZoneGroupState")["ZoneGroupState"])
-def locate():
-    if not ROOM: raise RuntimeError('Set your Sonos room with --room or config.json.')
-    for host in discover():
-        try: topo=topology(host)
-        except Exception: continue
-        for group in topo.iter('ZoneGroup'):
-            members=group.findall('ZoneGroupMember')
-            if any((m.get('ZoneName') or '').lower()==ROOM.lower() for m in members):
-                coord=next(m for m in members if m.get('UUID')==group.get('Coordinator'))
-                ip=urlparse(coord.get('Location')).hostname
-                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
-                    s.connect((ip,1400))
-                    return ip,s.getsockname()[0]
-        raise RuntimeError(f'No Sonos room named "{ROOM}". Run with --list to see them.')
-    raise RuntimeError('No Sonos players found. Check this PC is on the same network.')
 
-if args.list:
-    print('Windows playback devices:')
-    for _,name in win.endpoints(): print('  '+name)
-    print('Sonos rooms:')
-    for host in discover():
-        try: topo=topology(host)
-        except Exception: continue
-        for name in sorted({m.get('ZoneName') for m in topo.iter('ZoneGroupMember')}): print('  '+name)
-        break
-    else: print('  (none found)')
-    sys.exit()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -164,143 +171,313 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         worst=total=samples=0
         except OSError: pass
 
-class Bridge:
-    def __init__(self):
-        self.stop=threading.Event()
-        self.cv=threading.Condition()
-        self.seq=0
-        self.recent=deque(maxlen=7)
-        self.captured=now_s()
-        self.data=bytes(3840)
-        self.rate=48000
-        self.device=DEVICE_NAME
-        self.interrupted=False
-        self.signal=False
-        self.last=self.peak=0
-        self.path='/'+secrets.token_hex(24)+'/stream.wav'
-        self.thread=threading.Thread(target=self.run,daemon=True)
-    def av(self,a,b=''): return call(self.ip,'AVTransport',a,inst+b)
-    def source(self): return self.av('GetMediaInfo')['CurrentURI'] or ''
 
-    def push(self,data):
-        captured=now_s()
-        if audioop.max(data,2)>20:self.signal=True
+class Bridge:
+    def __init__(self, locator, device, manual=False):
+        self.locator = locator
+        self.manual = manual
+        self.stop = threading.Event()
+        self.cv = threading.Condition()
+        self.seq = 0
+        self.recent = deque(maxlen=7)
+        self.captured = self.progress = now_s()
+        self.data = bytes(3840)
+        self.rate = 48000
+        self.device = device
+        self.ip = ''
+        self.state = 'connecting'
+        self.error = ''
+        self.last = self.last_signal = float('-inf')
+        self.path = '/' + secrets.token_hex(24) + '/stream.wav'
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def av(self, action, data=''):
+        return call(self.ip, 'AVTransport', action, inst + data)
+
+    def source(self):
+        return self.av('GetMediaInfo')['CurrentURI'] or ''
+
+    def transport(self):
+        return self.av('GetTransportInfo')['CurrentTransportState']
+
+    def push(self, data, signal):
+        captured = now_s()
+        if signal:
+            self.last_signal = captured
         with self.cv:
-            self.captured=captured
-            self.seq+=1
-            self.data=data
+            self.captured = captured
+            self.seq += 1
+            self.data = data
             self.recent.append(data)
             self.cv.notify_all()
+
+    def play(self, uri):
+        # Never let an automatic retry replace someone else's active source.
+        transport = self.transport()
+        if not self.manual and transport in ('PLAYING', 'TRANSITIONING', 'PAUSED_PLAYBACK'):
+            source = self.source()
+            if not is_local_stream(source, self.local):
+                self.state = 'other_source'
+                return
+            if transport == 'PAUSED_PLAYBACK':
+                self.state = 'paused'
+                return
+        if self.stop.is_set():
+            return
+        self.av('SetAVTransportURI', f'<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>')
+        self.started = True
+        self.av('Play', '<Speed>1</Speed>')
+        begin = healthy_at = now_s()
+        live = False
+        while not self.stop.wait(1):
+            self.progress = now_s()
+            transport = self.transport()
+            source = self.source()
+            now = now_s()
+            if not source and transport == 'STOPPED':
+                raise RuntimeError('Speaker cleared the PC stream.')
+            state = recovery.playback_state(transport, source == uri, live,
+                                            now - self.last_signal < 3, now - healthy_at,
+                                            now - self.last)
+            if state == 'retry':
+                raise RuntimeError(f'Speaker stopped receiving PC audio ({transport}).')
+            self.state = state
+            if state in ('other_source', 'paused', 'waiting'):
+                logging.info('Room yielded: %s (%s)', state, transport)
+                return
+            if state == 'playing':
+                healthy_at = now
+                if not live:
+                    live = True
+                    self.locator.connected(self.ip)
+                    logging.info('Sonos playing from %s via %s, %d Hz', self.device, self.ip, self.rate)
+                if now - begin > 10500:
+                    self.state = 'renew'
+                    return
+
     def run(self):
-        server=None
-        started=False
+        server = None
+        self.started = False
         try:
-            self.ip,local=locate()
-            if self.stop.is_set(): return
-            server=http.server.ThreadingHTTPServer((local,0),Handler)
-            server.bridge=self
-            threading.Thread(target=server.serve_forever,daemon=True).start()
-            uri='http://%s:%d%s'%(local,server.server_port,self.path)
-            if self.stop.is_set():return
-            self.av('SetAVTransportURI',f'<CurrentURI>{uri}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>')
-            started=True
-            self.av('Play','<Speed>1</Speed>')
-            begin=now_s()
-            live=False
-            verified=False
-            while not self.stop.wait(1):
-                state=self.av('GetTransportInfo')['CurrentTransportState']
-                if self.path.split('/')[1] not in self.source():
-                    self.interrupted=True
-                    break
-                elapsed=now_s()-begin
-                if state=='PLAYING' and now_s()-self.last<1:
-                    if not live:
-                        live=True
-                        logging.info('Sonos playing from %s, %d Hz',self.device,self.rate)
-
-                    if elapsed>10500:break
-                    if self.signal and not verified:
-                        logging.info('Audio detected, playback %s',self.av('GetPositionInfo')['RelTime'])
-                        verified=True
-                elif live and state in ('STOPPED','PAUSED_PLAYBACK'):
-                    self.interrupted=True
-                    break
-                elif elapsed>10 and now_s()-self.last>6:raise RuntimeError('Sonos disconnected.')
+            self.ip = self.locator.locate(self.stop)
+            if self.stop.is_set() or not self.ip:
+                return
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((self.ip, 1400))
+                self.local = s.getsockname()[0]
+            server = http.server.ThreadingHTTPServer((self.local, 0), Handler)
+            server.bridge = self
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            uri = f'http://{self.local}:{server.server_port}{self.path}'
+            self.play(uri)
         except Exception as exc:
-            logging.exception('Stream failed')
-
+            self.error = str(exc) or type(exc).__name__
+            if self.ip:
+                self.locator.failed.add(self.ip)
+            logging.warning('Stream failed: %s', self.error)
+            logging.debug('Stream failure details', exc_info=True)
         finally:
+            cancelled = self.stop.is_set()
             self.stop.set()
-            if started:
-                try:
-                    if self.path.split('/')[1] in self.source():self.av('Stop')
-                except Exception:pass
-            if server:server.shutdown();server.server_close()
-
+            if self.started:
+                # Leave another source or an explicit pause alone.
+                if cancelled or self.state == 'renew':
+                    try:
+                        if self.source() == uri:
+                            self.av('Stop')
+                    except Exception:
+                        logging.debug('Stop failed', exc_info=True)
+            if server:
+                server.shutdown()
+                server.server_close()
             logging.info('Stream closed')
 
-# Only read the dedicated render device. When an app explicitly selects
-# that device, it can play independently of the system default.
-def monitor():
-    desk=win.find(DEVICE_NAME)
-    cap=win.Loopback(desk)
-    b=None
-    selected=False
-    paused=False
-    last_sound=next_check=retry=0
-    clock=now_s()
-    first=True
+
+def is_local_stream(uri, local):
+    from urllib.parse import urlparse
+    import re
+    source = urlparse(uri)
+    return (source.scheme == 'http' and source.hostname == local and
+            bool(re.fullmatch(r'/[a-f0-9]{48}/stream\.wav', source.path)))
+
+
+def triggered(event):
+    return kernel.WaitForSingleObject(event, 0) == 0
+
+
+def monitor(locator, device, health, activate, reconnect):
+    desk = win.find(device)
+    cap = win.Loopback(desk)
+    b = None
+    selected = None
+    hold = 'waiting'
+    manual = False
+    last_sound = float('-inf')
+    next_check = retry = next_status = 0
+    clock = now_s()
+    attempts = 0
     try:
         while True:
-            now=now_s()
-            force=kernel.WaitForSingleObject(ctypes.c_void_p(activate),0)==0
-            if now>=next_check or force:
-                default=win.current()==desk
-                if default!=selected or force:
-                    selected=default
-                    paused=False
-                    retry=0
-                    # On sign-in, wait for sound instead of interrupting other music.
-                    if first and not force:paused=True
-                    if not selected:last_sound=0
-                    logging.info('Device is default: %s',selected)
-                next_check=now+.35
-                first=False
-            data=cap.read()
-            now=now_s()
-            if data:clock=now
-            elif now-clock>=.018:
-                frames=min(4800,round((now-clock)*48000))
-                data=bytes(frames*4)
-                clock=now
-            signal=data and audioop.max(data,2)>10
+            now = now_s()
+            if now >= next_check:
+                default = win.current() == desk
+                force = triggered(activate) or triggered(reconnect)
+                if default != selected or force:
+                    logging.info('Default output selected=%s, reconnect=%s', default, force)
+                    if selected is not None or force:
+                        hold = None
+                        retry = attempts = 0
+                        manual = force
+                    if not default and selected:
+                        last_sound = float('-inf')
+                    selected = default
+                    if force and b:
+                        b.stop.set()
+                next_check = now + .35
+            data = cap.read()
+            now = now_s()
+            if data:
+                clock = now
+            elif now - clock >= .018:
+                frames = min(4800, round((now - clock) * 48000))
+                data = bytes(frames * 4)
+                clock = now
+            signal = bool(data and audioop.max(data, 2) > 10)
             if signal:
-                if now-last_sound>2:
-                    logging.info('Sound on device, peak %d',audioop.max(data,2))
-                    paused=False
-                last_sound=now
+                if hold == 'waiting':
+                    hold = None
+                last_sound = now
+            recent = now - last_sound < 3
             if b and not b.thread.is_alive():
-                paused=b.interrupted
-                b=None
-                retry=now+(.1 if paused else 1.5)
-            wanted=not paused and (selected or now-last_sound<15)
-            if not b and wanted and now>=retry:
-                b=Bridge()
-                b.thread.start()
+                if manual:
+                    retry = 0
+                elif b.error:
+                    attempts += 1
+                    retry = now + recovery.retry_delay(attempts)
+                    health.values['last_error'] = b.error
+                    logging.info('Retry %d in %d seconds', attempts, retry - now)
+                elif b.state in ('paused', 'other_source', 'waiting'):
+                    hold = b.state
+                b = None
+            wanted = not hold and (selected or now - last_sound < 15)
+            if not b and now >= retry:
+                # A tray retry never switches Windows away from the user's headphones.
+                if wanted:
+                    b = Bridge(locator, device, manual)
+                    b.thread.start()
+                manual = False
             if b:
-                if data:b.push(data)
-                if not wanted:b.stop.set()
-            STATE['selected']=selected
-            STATE['streaming']=b is not None
+                if data:
+                    b.push(data, signal)
+                if not wanted:
+                    b.stop.set()
+                if now - b.progress > 40 and now - heartbeat > 10:
+                    b.progress = now  # allow the control thread to resume after sleep
+                if now - b.progress > 40:
+                    raise TimeoutError('Sonos control worker stopped responding.')
+            if now >= next_status:
+                next_status = now + .25
+                state = hold or 'waiting'
+                detail = 'Waiting for audio on ' + device + '.'
+                if not selected and not recent:
+                    detail = 'Select ' + device + ' in Windows or your music app.'
+                if b:
+                    state = 'connecting'
+                    detail = 'Connecting to the room.'
+                    if b.ip:
+                        health.values['host'] = b.ip
+                    if b.state == 'playing' and not b.stop.is_set():
+                        if health.values['state'] != 'playing':
+                            health.values['last_success'] = time.strftime('%H:%M:%S')
+                        attempts = 0
+                        state = 'playing'
+                        detail = 'Streaming PC audio.' if recent else 'Connected. No PC audio detected.'
+                elif hold == 'paused':
+                    detail = 'Sonos paused. Choose Reconnect now to resume PC audio.'
+                elif hold == 'other_source':
+                    detail = 'Another source has the room. Reconnect now will replace it.'
+                elif wanted and retry > now:
+                    state = 'retrying'
+                    detail = 'Retrying in {} seconds.'.format(int(retry - now) + 1)
+                health.update(state, detail, selected=selected, signal=recent, attempts=attempts)
             time.sleep(.004 if b else .009)
     finally:
-        if b:b.stop.set()
+        if b:
+            b.stop.set()
+            b.thread.join(8)
+            if b.thread.is_alive():
+                logging.error('Control worker stuck. Exiting for scheduled recovery.')
+                os._exit(1)
         cap.close()
 
-logging.info('Monitoring %s for room %s',DEVICE_NAME,ROOM)
-while True:
-    try:monitor()
-    except Exception:
-        logging.exception('Waiting for audio endpoint')
-        time.sleep(5)
+
+def main():
+    ap = argparse.ArgumentParser(description='Stream a Windows playback device to a Sonos room.')
+    ap.add_argument('--room', help='Sonos room name, as shown in the Sonos app')
+    ap.add_argument('--device', help='Windows playback device to capture (default: "Sonos Desk")')
+    ap.add_argument('--host', help='Preferred address of a Sonos player')
+    ap.add_argument('--select', action='store_true', help='also make the device the Windows default')
+    ap.add_argument('--list', action='store_true', help='list playback devices and Sonos rooms, then exit')
+    args = ap.parse_args()
+    if not args.list:
+        activate = kernel.CreateEventW(None, False, False, r'Local\SonosBridgeSwitch')
+        existing = ctypes.get_last_error() == 183
+        if existing or Path(sys.executable).name.lower() != 'pythonw.exe':
+            ensure_tray()
+        if existing and not args.select:
+            return
+        if Path(sys.executable).name.lower() == 'pythonw.exe' and not existing:
+            # Release before relaunch so the console-free child can become the singleton.
+            kernel.CloseHandle(activate)
+            subprocess.Popen([str(Path(sys.executable).with_name('python.exe')),
+                              str(Path(__file__).resolve()), *sys.argv[1:]],
+                             cwd=base, creationflags=subprocess.CREATE_NO_WINDOW)
+            return
+
+    config = base / 'config.json'
+    cfg = json.loads(config.read_text(encoding='utf-8-sig')) if config.exists() else {}
+    room = args.room or cfg.get('room')
+    device = args.device or cfg.get('device') or 'Sonos Desk'
+    locator = recovery.Locator(room, args.host or cfg.get('host'), topology)
+    if args.list:
+        print('Windows playback devices:')
+        for _, name in win.endpoints():
+            print('  ' + name)
+        print('Sonos rooms:')
+        for host in locator.candidates():
+            try:
+                topo = topology(host)
+            except Exception:
+                continue
+            for name in sorted({m.get('ZoneName') for m in topo.iter('ZoneGroupMember')}):
+                print('  ' + name)
+            break
+        else:
+            print('  (none found)')
+        return
+
+    if args.select:
+        win.select(win.find(device))
+        kernel.SetEvent(activate)
+    if existing:
+        return
+    reconnect = kernel.CreateEventW(None, False, False, r'Local\SonosBridgeReconnect')
+    log = logging.handlers.RotatingFileHandler(temp / 'SonosBridge.log', maxBytes=150000,
+                                               backupCount=1, encoding='utf-8')
+    logging.basicConfig(handlers=[log], level=logging.INFO, format='%(asctime)s %(message)s')
+    logging.info('Monitoring %s for room %s', device, room)
+    health = Health(room, device)
+    threading.Thread(target=serve_state, daemon=True).start()
+    threading.Thread(target=check_heartbeat, daemon=True).start()
+    while True:
+        try:
+            monitor(locator, device, health, activate, reconnect)
+        except Exception as exc:
+            logging.warning('Reopening Windows audio: %s', exc)
+            health.update('device_error', 'Check the Windows playback device. Retrying automatically.',
+                          last_error=str(exc), selected=False, signal=False)
+            kernel.WaitForSingleObject(reconnect, 5000)
+
+
+if __name__ == '__main__':
+    main()

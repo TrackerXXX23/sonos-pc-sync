@@ -32,7 +32,11 @@ function Get-BridgeProcess {
 if ($Uninstall) {
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
   Get-BridgeProcess | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
-  Write-Host 'Removed the scheduled task and stopped the bridge.'
+  $tray = [regex]::Escape((Join-Path $bridgeDir 'tray.ps1'))
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -match "\s-File\s+(?:`"$tray`"|$tray)\s*$" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false }
+  Write-Host 'Removed the scheduled task and stopped the bridge and tray.'
   return
 }
 
