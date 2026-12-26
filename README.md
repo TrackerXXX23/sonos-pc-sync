@@ -60,6 +60,29 @@ or Steam Streaming Speakers).
 That's it. Pick *Sonos Desk* as your output and videos line up. Switch to headphones and everything
 goes back to normal on its own.
 
+## If the sound drops
+
+Open **Sonos PC Sync** in the Windows notification area. It may be under the hidden icons arrow.
+Click the icon for live diagnostics or right-click for quick actions.
+
+- A blue play icon means the PC has sound and the speaker is receiving the stream.
+  Blue dots can also mean a connected room is waiting for sound. Check **Audio detected**.
+- An amber warning means the bridge needs attention. It retries a lost connection after
+  1, 2, 4, 8, 16 and then 30 seconds between attempts. It checks the last working address,
+  the configured host and available IPv4 adapters. It reopens a missing Windows device automatically.
+- **Reconnect now** rebuilds the stream without changing volume or switching the Windows output.
+  If another source took over or Sonos was explicitly paused, automatic playback steps aside.
+  A manual reconnect can replace that source. A stopped PC stream with ongoing audio is treated as a drop.
+- **Restart bridge** uses the installed scheduled task to restart just the PC bridge. The tray
+  stays available if the audio process exits. The scheduled task checks both at sign-in and every minute.
+- **Open log** shows recent connection events. Diagnostics and errors stay local in
+  `%TEMP%\SonosBridge.status.json` and `%TEMP%\SonosBridge.log`. The Chrome status endpoint
+  remains read-only and returns only the selected and streaming flags.
+
+To run offline checks on Windows, use `python -m unittest discover -s tests` and
+`powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\bridge\tray.ps1 -SelfTest`.
+These use mock playback and a local test socket. They do not control a Sonos room.
+
 ## How it works
 
 ![How Sonos PC Sync works: sound goes through the bridge to the Sonos, which adds about 2 seconds; the Chrome extension holds the video picture back by the same delay so both arrive together](docs/how-it-works.svg)
